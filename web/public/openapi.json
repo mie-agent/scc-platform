@@ -1,0 +1,126 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Swift Coding Club API",
+    "version": "1.0.0",
+    "description": "REST API for the Swift Coding Club web app and native clients.\n\n**Auth**: `POST /auth/login` (or `/auth/register`) with `client: \"app\"` returns a bearer `token`. Send it as `Authorization: Bearer <token>`. Tokens live 30 days. The web app uses an HttpOnly cookie instead.\n\n**Errors** always look like `{ \"error\": { \"code\": \"snake_case\", \"message\": \"Human readable\" } }`.\n\n**Images** are served from `imageUrl` paths (relative to the server origin) and are immutable — cache them forever.\n\n**Realtime**: open a WebSocket to `/api/v1/chat/ws?token=<token>` (or send the Authorization header). See the `Chat` tag."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "security": [{ "bearer": [] }],
+  "tags": [
+    { "name": "Auth" },
+    { "name": "Me" },
+    { "name": "Members" },
+    { "name": "Badges", "description": "Personal badges (徽章). Each member has one current badge; uploading a new image creates a new version." },
+    { "name": "Friends", "description": "QR-code friendship. A member's QR encodes `https://<host>/add/?c=<friendCode>`; native apps may also register the `swiftclub://add?c=<friendCode>` deep link. Adding a friend exchanges both members' current badges." },
+    { "name": "Chat", "description": "Global group chat. Send via REST, receive via WebSocket.\n\nWebSocket `GET /chat/ws` events (server → client JSON): `{type:'hello',online}`, `{type:'message',message}`, `{type:'message_deleted',id}`, `{type:'presence',online}`, `{type:'pong'}`. Clients should send `{\"type\":\"ping\"}` every ~25s and, after reconnecting, call `GET /chat/messages?after=<lastId>` to catch up." },
+    { "name": "Medals", "description": "Official medals (勋章) created and awarded by admins." },
+    { "name": "Admin", "description": "Requires role `admin`." }
+  ],
+  "paths": {
+    "/health": { "get": { "tags": ["Auth"], "security": [], "summary": "Health check / server info", "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "name": { "type": "string" }, "apiVersion": { "type": "string" }, "time": { "type": "integer" } } } } } } } } },
+    "/auth/register": {
+      "post": {
+        "tags": ["Auth"], "security": [], "summary": "Create an account (the first account becomes admin)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["username", "password"], "properties": { "username": { "type": "string", "pattern": "^[a-zA-Z0-9_]{3,24}$" }, "password": { "type": "string", "minLength": 8, "maxLength": 128 }, "displayName": { "type": "string", "maxLength": 40 }, "email": { "type": "string", "format": "email" }, "client": { "type": "string", "enum": ["web", "app"], "description": "`web` also sets the session cookie" } } } } } },
+        "responses": { "201": { "$ref": "#/components/responses/Session" }, "409": { "$ref": "#/components/responses/Error" }, "422": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["Auth"], "security": [], "summary": "Log in with username or email",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["login", "password"], "properties": { "login": { "type": "string" }, "password": { "type": "string" }, "client": { "type": "string", "enum": ["web", "app"] } } } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Session" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/auth/logout": { "post": { "tags": ["Auth"], "summary": "Revoke the current token/session", "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/me": {
+      "get": { "tags": ["Me"], "summary": "Current user", "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "user": { "$ref": "#/components/schemas/Me" } } } } } }, "401": { "$ref": "#/components/responses/Error" } } },
+      "patch": { "tags": ["Me"], "summary": "Update profile", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "displayName": { "type": "string", "maxLength": 40 }, "bio": { "type": "string", "maxLength": 280 } } } } } }, "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "user": { "$ref": "#/components/schemas/Me" } } } } } } } }
+    },
+    "/me/password": { "post": { "tags": ["Me"], "summary": "Change password (signs out other sessions)", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["oldPassword", "newPassword"], "properties": { "oldPassword": { "type": "string" }, "newPassword": { "type": "string", "minLength": 8 } } } } } }, "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/me/sessions": { "delete": { "tags": ["Me"], "summary": "Sign out everywhere", "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/me/qr": { "get": { "tags": ["Me", "Friends"], "summary": "My QR payload. Render `url` as a QR code.", "responses": { "200": { "$ref": "#/components/responses/QR" } } } },
+    "/me/friend-code/rotate": { "post": { "tags": ["Me", "Friends"], "summary": "Invalidate my QR and generate a new friend code", "responses": { "200": { "$ref": "#/components/responses/QR" } } } },
+    "/me/badge": {
+      "get": { "tags": ["Badges"], "summary": "My current badge", "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "badge": { "oneOf": [{ "$ref": "#/components/schemas/Badge" }, { "type": "null" }] } } } } } } } },
+      "put": { "tags": ["Badges"], "summary": "Upload / replace my badge image", "requestBody": { "required": true, "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["image", "name"], "properties": { "image": { "type": "string", "format": "binary", "description": "PNG/JPEG/WebP/GIF, ≤ 512 KB, square recommended" }, "name": { "type": "string", "maxLength": 40 }, "description": { "type": "string", "maxLength": 200 } } } } } }, "responses": { "201": { "description": "Created", "content": { "application/json": { "schema": { "type": "object", "properties": { "badge": { "$ref": "#/components/schemas/Badge" } } } } } }, "413": { "$ref": "#/components/responses/Error" }, "415": { "$ref": "#/components/responses/Error" } } },
+      "patch": { "tags": ["Badges"], "summary": "Rename / re-describe my current badge", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "name": { "type": "string" }, "description": { "type": "string" } } } } } }, "responses": { "200": { "description": "OK" } } }
+    },
+    "/me/collection": { "get": { "tags": ["Badges"], "summary": "Badges I collected from friends", "responses": { "200": { "$ref": "#/components/responses/Collection" } } } },
+    "/me/medals": { "get": { "tags": ["Medals"], "summary": "Official medals I hold", "responses": { "200": { "$ref": "#/components/responses/UserMedals" } } } },
+    "/users": { "get": { "tags": ["Members"], "summary": "List / search members", "parameters": [{ "name": "q", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/limit" }, { "$ref": "#/components/parameters/cursor" }], "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/User" } }, "nextCursor": { "type": ["string", "null"] } } } } } } } } },
+    "/users/{id}": { "get": { "tags": ["Members"], "summary": "Member profile", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "user": { "$ref": "#/components/schemas/User" }, "isMe": { "type": "boolean" }, "isFriend": { "type": "boolean" }, "stats": { "type": "object", "properties": { "friends": { "type": "integer" }, "collectedBadges": { "type": "integer" }, "medals": { "type": "integer" } } }, "medals": { "type": "array", "items": { "$ref": "#/components/schemas/UserMedal" } } } } } } }, "404": { "$ref": "#/components/responses/Error" } } } },
+    "/users/{id}/collection": { "get": { "tags": ["Badges"], "summary": "A member's collected badges", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/Collection" } } } },
+    "/users/{id}/medals": { "get": { "tags": ["Medals"], "summary": "A member's medals", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/UserMedals" } } } },
+    "/badges": { "get": { "tags": ["Badges"], "summary": "Badge wall: every member's current badge", "parameters": [{ "$ref": "#/components/parameters/limit" }, { "$ref": "#/components/parameters/cursor" }], "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "badge": { "$ref": "#/components/schemas/Badge" }, "owner": { "$ref": "#/components/schemas/User" }, "collectedCount": { "type": "integer" } } } }, "nextCursor": { "type": ["string", "null"] } } } } } } } } },
+    "/badges/{id}/image": { "get": { "tags": ["Badges"], "security": [], "summary": "Badge image (public, immutable)", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Image bytes", "content": { "image/*": {} } } } } },
+    "/friends": {
+      "get": { "tags": ["Friends"], "summary": "My friends", "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/User" } } } } } } } } },
+      "post": { "tags": ["Friends"], "summary": "Add friend by scanned code and exchange badges", "description": "`code` may be the raw friend code or the full scanned QR text (URL or deep link). Idempotent: if already friends, it re-runs the exchange and returns 200.", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["code"], "properties": { "code": { "type": "string" } } } } } }, "responses": { "201": { "$ref": "#/components/responses/FriendExchange" }, "200": { "$ref": "#/components/responses/FriendExchange" }, "404": { "$ref": "#/components/responses/Error" }, "422": { "$ref": "#/components/responses/Error" } } }
+    },
+    "/friends/lookup": { "get": { "tags": ["Friends"], "summary": "Preview the member behind a code before adding", "parameters": [{ "name": "code", "in": "query", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "user": { "$ref": "#/components/schemas/User" }, "isMe": { "type": "boolean" }, "isFriend": { "type": "boolean" } } } } } }, "404": { "$ref": "#/components/responses/Error" } } } },
+    "/friends/{id}/exchange": { "post": { "tags": ["Friends"], "summary": "Exchange current badges again with a friend", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/FriendExchange" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/friends/{id}": { "delete": { "tags": ["Friends"], "summary": "Remove friend (collected badges are kept)", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/chat/messages": {
+      "get": { "tags": ["Chat"], "summary": "Message history (ascending order)", "parameters": [{ "name": "before", "in": "query", "schema": { "type": "integer" }, "description": "Page backwards: messages with id < before" }, { "name": "after", "in": "query", "schema": { "type": "integer" }, "description": "Catch up: messages with id > after" }, { "$ref": "#/components/parameters/limit" }], "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Message" } }, "hasMore": { "type": "boolean" } } } } } } } },
+      "post": { "tags": ["Chat"], "summary": "Send a message", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["content"], "properties": { "content": { "type": "string", "maxLength": 2000 }, "clientId": { "type": "string", "maxLength": 64, "description": "Optional client-generated id, echoed back so you can de-duplicate optimistic messages" } } } } } }, "responses": { "201": { "description": "Created", "content": { "application/json": { "schema": { "type": "object", "properties": { "message": { "$ref": "#/components/schemas/Message" } } } } } } } }
+    },
+    "/chat/messages/{id}": { "delete": { "tags": ["Chat"], "summary": "Delete own message (admins: any)", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/chat/ws": { "get": { "tags": ["Chat"], "summary": "WebSocket upgrade for realtime events", "parameters": [{ "name": "token", "in": "query", "schema": { "type": "string" }, "description": "Bearer token (for clients that cannot set headers on WebSocket requests)" }], "responses": { "101": { "description": "Switching Protocols" } } } },
+    "/medals": { "get": { "tags": ["Medals"], "summary": "All official medals", "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object", "properties": { "medal": { "$ref": "#/components/schemas/Medal" }, "holders": { "type": "integer" } } } } } } } } } } } },
+    "/medals/{id}": { "get": { "tags": ["Medals"], "summary": "Medal with its holders", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "medal": { "$ref": "#/components/schemas/Medal" }, "holders": { "type": "array", "items": { "$ref": "#/components/schemas/User" } } } } } } } } } },
+    "/medals/{id}/image": { "get": { "tags": ["Medals"], "security": [], "summary": "Medal image (public, immutable)", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Image bytes", "content": { "image/*": {} } } } } },
+    "/admin/stats": { "get": { "tags": ["Admin"], "summary": "Dashboard counters", "responses": { "200": { "description": "OK" } } } },
+    "/admin/users": { "get": { "tags": ["Admin"], "summary": "List users (includes email, status)", "parameters": [{ "name": "q", "in": "query", "schema": { "type": "string" } }, { "$ref": "#/components/parameters/limit" }, { "$ref": "#/components/parameters/cursor" }], "responses": { "200": { "description": "OK" } } } },
+    "/admin/users/{id}": {
+      "patch": { "tags": ["Admin"], "summary": "Update role / status / profile", "parameters": [{ "$ref": "#/components/parameters/id" }], "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "role": { "type": "string", "enum": ["member", "admin"] }, "status": { "type": "string", "enum": ["active", "disabled"] }, "displayName": { "type": "string" }, "bio": { "type": "string" } } } } } }, "responses": { "200": { "description": "OK" } } },
+      "delete": { "tags": ["Admin"], "summary": "Delete user and all their data", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } }
+    },
+    "/admin/users/{id}/reset-password": { "post": { "tags": ["Admin"], "summary": "Generate a temporary password", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "`{ temporaryPassword }`" } } } },
+    "/admin/users/{id}/rotate-friend-code": { "post": { "tags": ["Admin"], "summary": "Invalidate a member's QR code", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "`{ code }`" } } } },
+    "/admin/badges": { "get": { "tags": ["Admin"], "summary": "All badges (`scope=all` includes old versions)", "parameters": [{ "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["current", "all"] } }], "responses": { "200": { "description": "OK" } } } },
+    "/admin/badges/{id}": {
+      "patch": { "tags": ["Admin"], "summary": "Hide / unhide a badge", "parameters": [{ "$ref": "#/components/parameters/id" }], "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["hidden"], "properties": { "hidden": { "type": "boolean" } } } } } }, "responses": { "200": { "$ref": "#/components/responses/Ok" } } },
+      "delete": { "tags": ["Admin"], "summary": "Delete a badge", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } }
+    },
+    "/admin/messages": { "get": { "tags": ["Admin"], "summary": "All messages incl. deleted", "parameters": [{ "name": "q", "in": "query", "schema": { "type": "string" } }, { "name": "before", "in": "query", "schema": { "type": "integer" } }], "responses": { "200": { "description": "OK" } } } },
+    "/admin/messages/{id}": { "delete": { "tags": ["Admin"], "summary": "Delete any message", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/admin/announce": { "post": { "tags": ["Admin"], "summary": "Post an announcement to the group chat", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["content"], "properties": { "content": { "type": "string" } } } } } }, "responses": { "201": { "description": "Created" } } } },
+    "/admin/medals": { "post": { "tags": ["Admin"], "summary": "Create a medal", "requestBody": { "content": { "multipart/form-data": { "schema": { "type": "object", "required": ["image", "name"], "properties": { "image": { "type": "string", "format": "binary" }, "name": { "type": "string" }, "description": { "type": "string" } } } } } }, "responses": { "201": { "description": "Created" } } } },
+    "/admin/medals/{id}": {
+      "patch": { "tags": ["Admin"], "summary": "Edit medal text", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "OK" } } },
+      "delete": { "tags": ["Admin"], "summary": "Delete a medal", "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } }
+    },
+    "/admin/medals/{id}/award": { "post": { "tags": ["Admin"], "summary": "Award a medal to one or more members", "parameters": [{ "$ref": "#/components/parameters/id" }], "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "userId": { "type": "string" }, "userIds": { "type": "array", "items": { "type": "string" } }, "note": { "type": "string" } } } } } }, "responses": { "200": { "description": "`{ awarded: number }`" } } } },
+    "/admin/medals/{id}/award/{userId}": { "delete": { "tags": ["Admin"], "summary": "Revoke a medal", "parameters": [{ "$ref": "#/components/parameters/id" }, { "name": "userId", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } } }
+  },
+  "components": {
+    "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } },
+    "parameters": {
+      "id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+      "cursor": { "name": "cursor", "in": "query", "schema": { "type": "string" }, "description": "Opaque cursor from the previous page's `nextCursor`" }
+    },
+    "schemas": {
+      "Error": { "type": "object", "properties": { "error": { "type": "object", "properties": { "code": { "type": "string" }, "message": { "type": "string" } } } } },
+      "User": { "type": "object", "properties": { "id": { "type": "string" }, "username": { "type": "string" }, "displayName": { "type": "string" }, "role": { "type": "string", "enum": ["member", "admin"] }, "bio": { "type": "string" }, "createdAt": { "type": "integer", "description": "Unix ms" }, "badgeImageUrl": { "type": ["string", "null"], "description": "Current badge image, usable as an avatar" } } },
+      "Me": { "allOf": [{ "$ref": "#/components/schemas/User" }, { "type": "object", "properties": { "email": { "type": ["string", "null"] }, "status": { "type": "string", "enum": ["active", "disabled"] }, "friendCode": { "type": "string" }, "lastSeenAt": { "type": ["integer", "null"] } } }] },
+      "Badge": { "type": "object", "properties": { "id": { "type": "string" }, "ownerId": { "type": "string" }, "name": { "type": "string" }, "description": { "type": "string" }, "imageUrl": { "type": "string" }, "createdAt": { "type": "integer" } } },
+      "Medal": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "description": { "type": "string" }, "imageUrl": { "type": "string" }, "createdAt": { "type": "integer" } } },
+      "UserMedal": { "type": "object", "properties": { "medal": { "$ref": "#/components/schemas/Medal" }, "note": { "type": "string" }, "awardedAt": { "type": "integer" } } },
+      "CollectionItem": { "type": "object", "properties": { "badge": { "$ref": "#/components/schemas/Badge" }, "owner": { "$ref": "#/components/schemas/User" }, "fromUserId": { "type": ["string", "null"] }, "obtainedAt": { "type": "integer" } } },
+      "Message": { "type": "object", "properties": { "id": { "type": "integer" }, "content": { "type": "string" }, "clientId": { "type": ["string", "null"] }, "createdAt": { "type": "integer" }, "user": { "$ref": "#/components/schemas/User" } } },
+      "Exchange": { "type": "object", "properties": { "received": { "oneOf": [{ "$ref": "#/components/schemas/Badge" }, { "type": "null" }], "description": "Badge I newly received (null if none/already had it)" }, "given": { "oneOf": [{ "$ref": "#/components/schemas/Badge" }, { "type": "null" }], "description": "My badge the friend newly received" }, "myBadge": { "oneOf": [{ "$ref": "#/components/schemas/Badge" }, { "type": "null" }] }, "theirBadge": { "oneOf": [{ "$ref": "#/components/schemas/Badge" }, { "type": "null" }] } } }
+    },
+    "responses": {
+      "Ok": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "type": "boolean" } } } } } },
+      "Error": { "description": "Error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Session": { "description": "Session", "content": { "application/json": { "schema": { "type": "object", "properties": { "token": { "type": "string" }, "expiresAt": { "type": "integer" }, "user": { "$ref": "#/components/schemas/Me" } } } } } },
+      "QR": { "description": "QR payload", "content": { "application/json": { "schema": { "type": "object", "properties": { "code": { "type": "string" }, "url": { "type": "string" }, "deepLink": { "type": "string" } } } } } },
+      "Collection": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/CollectionItem" } } } } } } },
+      "UserMedals": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/UserMedal" } } } } } } },
+      "FriendExchange": { "description": "OK", "content": { "application/json": { "schema": { "type": "object", "properties": { "friend": { "$ref": "#/components/schemas/User" }, "alreadyFriends": { "type": "boolean" }, "exchange": { "$ref": "#/components/schemas/Exchange" } } } } } }
+    }
+  }
+}

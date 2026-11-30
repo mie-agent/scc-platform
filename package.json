@@ -1,0 +1,30 @@
+{
+  "name": "scc-platform",
+  "version": "1.0.0",
+  "description": "Swift Coding Club — club management on Cloudflare Workers (Hono + Astro + D1 + Durable Objects)",
+  "scripts": {
+    "dev:web": "astro dev --root web",
+    "dev": "npm run build:web && wrangler dev",
+    "build:web": "astro build --root web",
+    "build": "npm run build:web && wrangler deploy --dry-run --outdir .wrangler/out",
+    "typecheck": "tsc -p tsconfig.json",
+    "db:migrate:local": "wrangler d1 migrations apply scc-platform --local",
+    "db:migrate:remote": "wrangler d1 migrations apply scc-platform --remote",
+    "deploy": "npm run build:web && wrangler deploy"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "hono": "^4.13.23",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "astro": "^7.4.13",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.169.1"
+  },
+  "private": true,
+  "type": "module"
+}

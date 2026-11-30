@@ -1,0 +1,35 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="首页">
+  <section class="hero">
+    <div class="hero-mark">S</div>
+    <h1>Swift Coding Club</h1>
+    <p class="muted lead">社团成员的聚集地：群聊、设计你自己的徽章、扫码加好友交换徽章、收集官方勋章。</p>
+    <div class="row" style="justify-content:center" id="cta">
+      <a class="btn" href="/register/">加入社团</a>
+      <a class="btn secondary" href="/login/">登录</a>
+    </div>
+  </section>
+  <section class="grid-2 features">
+    <div class="card"><h2>💬 全员群聊</h2><p class="muted">一个属于所有成员的实时聊天群组。</p></div>
+    <div class="card"><h2>🎖️ 个人徽章</h2><p class="muted">上传一枚代表你的徽章，展示在勋章墙上。</p></div>
+    <div class="card"><h2>📱 扫码交换</h2><p class="muted">每人都有专属二维码，扫一扫加好友并互换徽章。</p></div>
+    <div class="card"><h2>🏅 官方勋章</h2><p class="muted">参与活动、完成挑战，获得社团颁发的勋章。</p></div>
+  </section>
+  <p class="muted small" style="text-align:center;margin-top:32px">开发者？查看 <a href="/docs/">API 文档</a>，用于移动客户端接入。</p>
+  <script>
+    import { getMe } from "../lib/api";
+    getMe().then((me) => {
+      if (me) document.getElementById("cta")!.innerHTML = `<a class="btn" href="/chat/">进入群聊</a><a class="btn secondary" href="/wall/">看看勋章墙</a>`;
+    });
+  </script>
+</Base>
+<style>
+  .hero { text-align: center; padding: 48px 0 40px; }
+  .hero h1 { font-size: 40px; }
+  .hero-mark { width: 84px; height: 84px; margin: 0 auto 20px; border-radius: 22px; background: linear-gradient(135deg, var(--brand-2), var(--brand)); color: #fff; font-size: 44px; font-weight: 800; display: grid; place-items: center; box-shadow: 0 12px 32px rgba(240,81,56,.35); }
+  .lead { font-size: 18px; max-width: 520px; margin: 0 auto 24px; }
+  .features h2 { font-size: 18px; }
+  .features p { margin: 0; }
+</style>

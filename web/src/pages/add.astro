@@ -1,0 +1,71 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="添加好友" active="friends">
+  <div class="narrow">
+    <div class="card add-card" id="box"><div class="empty">加载中…</div></div>
+  </div>
+  <script>
+    import { api, requireLogin, esc, avatar, roleTag, badgeTile, errMsg, type PublicUser, type Badge } from "../lib/api";
+
+    const box = document.getElementById("box")!;
+    const code = new URLSearchParams(location.search).get("c") || "";
+
+    type Exchange = { received: Badge | null; given: Badge | null; myBadge: Badge | null; theirBadge: Badge | null };
+
+    function showResult(friend: PublicUser, ex: Exchange, already: boolean) {
+      const parts: string[] = [];
+      if (ex.received) parts.push(`<p>你收到了 <strong>${esc(friend.displayName)}</strong> 的徽章：</p>${badgeTile(ex.received)}`);
+      else if (!ex.theirBadge) parts.push(`<p class="muted">对方还没有上传徽章，等 TA 上传后可以在「好友」页再次交换。</p>`);
+      else parts.push(`<p class="muted">你已经收集过 TA 的这枚徽章了。</p>`);
+      if (!ex.myBadge) parts.push(`<p class="muted">你还没有自己的徽章，<a href="/badge/">去上传一枚</a>，下次就能送给朋友了！</p>`);
+      else if (ex.given) parts.push(`<p class="muted small">你的徽章「${esc(ex.myBadge.name)}」也已送给对方。</p>`);
+      box.innerHTML = `<div style="text-align:center">
+        <div style="font-size:48px">🤝</div>
+        <h2>${already ? "你们已经是好友" : "添加成功！"}</h2>
+        ${parts.join("")}
+        <div class="row" style="justify-content:center;margin-top:16px">
+          <a class="btn" href="/u/?id=${esc(friend.id)}">查看 TA 的主页</a>
+          <a class="btn secondary" href="/scan/">继续扫码</a>
+        </div></div>`;
+    }
+
+    async function main() {
+      await requireLogin();
+      if (!code) {
+        location.href = "/scan/";
+        return;
+      }
+      try {
+        const r = await api<{ user: PublicUser; isMe: boolean; isFriend: boolean }>(`/friends/lookup?code=${encodeURIComponent(code)}`);
+        if (r.isMe) {
+          box.innerHTML = `<div class="empty">这是你自己的二维码 😄<br><a href="/me/">返回</a></div>`;
+          return;
+        }
+        box.innerHTML = `<div style="text-align:center">
+          ${avatar(r.user, "lg")}
+          <h2 style="margin-top:12px">${esc(r.user.displayName)}${roleTag(r.user)}</h2>
+          <div class="muted">@${esc(r.user.username)}</div>
+          ${r.user.bio ? `<p>${esc(r.user.bio)}</p>` : ""}
+          <button class="btn block" id="add" style="margin-top:16px">${r.isFriend ? "交换最新徽章" : "加为好友并交换徽章"}</button>
+          <div class="error-text" id="err"></div></div>`;
+        document.getElementById("add")!.onclick = async (e) => {
+          (e.target as HTMLButtonElement).disabled = true;
+          try {
+            const res = await api<{ friend: PublicUser; alreadyFriends: boolean; exchange: Exchange }>("/friends", { json: { code } });
+            showResult(res.friend, res.exchange, res.alreadyFriends);
+          } catch (err) {
+            document.getElementById("err")!.textContent = errMsg(err);
+            (e.target as HTMLButtonElement).disabled = false;
+          }
+        };
+      } catch (err) {
+        box.innerHTML = `<div class="empty">${esc(errMsg(err))}<br><a href="/scan/">重新扫码</a></div>`;
+      }
+    }
+    main();
+  </script>
+</Base>
+<style>
+  .add-card :global(.badge-tile) { box-shadow: none; border: none; }
+</style>

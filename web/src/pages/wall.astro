@@ -1,0 +1,83 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="勋章墙" active="wall">
+  <h1>勋章墙</h1>
+  <div class="tabs" id="tabs">
+    <button data-tab="badges" class="active">成员徽章</button>
+    <button data-tab="medals">官方勋章</button>
+    <button data-tab="mine">我的收藏</button>
+  </div>
+  <div id="panel"><div class="empty">加载中…</div></div>
+  <div style="text-align:center;margin-top:16px"><button class="btn secondary" id="more" hidden>加载更多</button></div>
+  <script>
+    import { api, requireLogin, esc, badgeTile, fmtDate, type Badge, type Medal, type PublicUser } from "../lib/api";
+
+    const panel = document.getElementById("panel")!;
+    const moreBtn = document.getElementById("more") as HTMLButtonElement;
+    let cursor: string | null = null;
+
+    type WallItem = { badge: Badge; owner: PublicUser; collectedCount: number };
+
+    async function loadBadges(append = false) {
+      const r = await api<{ items: WallItem[]; nextCursor: string | null }>(`/badges?limit=60${append && cursor ? `&cursor=${cursor}` : ""}`);
+      cursor = r.nextCursor;
+      moreBtn.hidden = !cursor;
+      const html = r.items
+        .map((i) =>
+          badgeTile(i.badge, `<div class="small" style="margin-top:6px"><a href="/u/?id=${esc(i.owner.id)}">@${esc(i.owner.username)}</a></div>
+            <div class="muted small">被收集 ${i.collectedCount} 次</div>`),
+        )
+        .join("");
+      if (!append) panel.innerHTML = r.items.length ? `<div class="grid" id="grid">${html}</div>` : `<div class="empty">还没有人上传徽章，<a href="/badge/">来做第一个</a>！</div>`;
+      else document.getElementById("grid")!.insertAdjacentHTML("beforeend", html);
+    }
+
+    async function loadMedals() {
+      moreBtn.hidden = true;
+      const r = await api<{ items: { medal: Medal; holders: number }[] }>("/medals");
+      panel.innerHTML = r.items.length
+        ? `<div class="grid">${r.items.map((i) => badgeTile(i.medal, `<div class="muted small">${i.holders} 人获得 · <a href="#" data-medal="${esc(i.medal.id)}">查看</a></div>`, "medal-art")).join("")}</div><div id="holders"></div>`
+        : `<div class="empty">社团还没有颁发官方勋章</div>`;
+      panel.querySelectorAll<HTMLAnchorElement>("[data-medal]").forEach((a) =>
+        a.addEventListener("click", async (e) => {
+          e.preventDefault();
+          const d = await api<{ medal: Medal; holders: PublicUser[] }>(`/medals/${a.dataset.medal}`);
+          document.getElementById("holders")!.innerHTML = `<div class="card" style="margin-top:16px"><h2>「${esc(d.medal.name)}」获得者</h2>
+            ${d.holders.length ? d.holders.map((u) => `<a href="/u/?id=${esc(u.id)}">${esc(u.displayName)}</a>`).join("、") : `<span class="muted">暂无</span>`}</div>`;
+          document.getElementById("holders")!.scrollIntoView({ behavior: "smooth" });
+        }),
+      );
+    }
+
+    async function loadMine() {
+      moreBtn.hidden = true;
+      const [col, med] = await Promise.all([
+        api<{ items: { badge: Badge; owner: PublicUser; obtainedAt: number }[] }>("/me/collection"),
+        api<{ items: { medal: Medal; note: string; awardedAt: number }[] }>("/me/medals"),
+      ]);
+      panel.innerHTML = `<h2>我获得的勋章（${med.items.length}）</h2>
+        ${med.items.length ? `<div class="grid">${med.items.map((i) => badgeTile(i.medal, `<div class="muted small">${fmtDate(i.awardedAt)}${i.note ? ` · ${esc(i.note)}` : ""}</div>`, "medal-art")).join("")}</div>` : `<div class="empty">还没有获得官方勋章</div>`}
+        <h2 style="margin-top:28px">我收集的徽章（${col.items.length}）</h2>
+        ${col.items.length ? `<div class="grid">${col.items.map((i) => badgeTile(i.badge, `<div class="small">来自 <a href="/u/?id=${esc(i.owner.id)}">${esc(i.owner.displayName)}</a></div><div class="muted small">${fmtDate(i.obtainedAt)}</div>`)).join("")}</div>` : `<div class="empty">还没有收集到徽章。<a href="/me/">出示你的二维码</a>，让朋友扫一扫互换吧！</div>`}`;
+    }
+
+    const loaders: Record<string, () => Promise<void>> = { badges: () => loadBadges(), medals: loadMedals, mine: loadMine };
+    document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((b) =>
+      b.addEventListener("click", () => {
+        document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+        panel.innerHTML = `<div class="empty">加载中…</div>`;
+        history.replaceState(null, "", `#${b.dataset.tab}`);
+        loaders[b.dataset.tab!]();
+      }),
+    );
+    moreBtn.onclick = () => loadBadges(true);
+
+    requireLogin().then(() => {
+      const initial = location.hash.slice(1);
+      const btn = document.querySelector<HTMLButtonElement>(`#tabs button[data-tab="${initial}"]`);
+      if (btn) btn.click();
+      else loadBadges();
+    });
+  </script>
+</Base>

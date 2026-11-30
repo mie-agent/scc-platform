@@ -1,0 +1,272 @@
+---
+import Base from "../../layouts/Base.astro";
+---
+<Base title="管理后台" active="admin">
+  <h1>管理后台</h1>
+  <div class="tabs" id="tabs">
+    <button data-tab="overview" class="active">概览</button>
+    <button data-tab="users">成员管理</button>
+    <button data-tab="badges">徽章审核</button>
+    <button data-tab="messages">聊天管理</button>
+    <button data-tab="medals">官方勋章</button>
+  </div>
+  <div id="panel"><div class="empty">加载中…</div></div>
+
+  <script>
+    import { api, getMe, esc, avatar, fmtTime, fmtDate, toast, errMsg, type Me, type Badge, type Medal, type PublicUser, type Message } from "../../lib/api";
+
+    const panel = document.getElementById("panel")!;
+    let me: Me;
+
+    const act = (fn: () => Promise<unknown>, ok?: string, reload?: () => void) =>
+      fn()
+        .then(() => {
+          if (ok) toast(ok);
+          reload?.();
+        })
+        .catch((e) => toast(errMsg(e), true));
+
+    // ---------------- Overview ----------------
+    async function overview() {
+      const { stats: s } = await api<{ stats: Record<string, number> }>("/admin/stats");
+      const cards: [string, number, string?][] = [
+        ["成员总数", s.users, `24h 新增 ${s.new_24h}`],
+        ["24h 活跃", s.active_24h],
+        ["禁用账号", s.disabled_users],
+        ["聊天消息", s.messages, `24h ${s.messages_24h} 条`],
+        ["已上传徽章", s.badges],
+        ["徽章交换", s.exchanges],
+        ["好友关系", s.friendships],
+        ["官方勋章", s.medals, `已颁发 ${s.medals_awarded} 次`],
+      ];
+      panel.innerHTML = `<div class="grid">${cards
+        .map(([k, v, sub]) => `<div class="card"><div class="muted small">${k}</div><div class="stat">${v}</div>${sub ? `<div class="muted small">${sub}</div>` : ""}</div>`)
+        .join("")}</div>
+        <form class="card" id="announce" style="margin-top:20px">
+          <h2>发布群公告</h2>
+          <textarea name="content" rows="3" maxlength="2000" required placeholder="公告内容会以 📢 开头发送到全员群聊"></textarea>
+          <button class="btn" style="margin-top:10px">发送公告</button>
+        </form>`;
+      const f = document.getElementById("announce") as HTMLFormElement;
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        act(() => api("/admin/announce", { json: { content: new FormData(f).get("content") } }), "公告已发送", () => f.reset());
+      };
+    }
+
+    // ---------------- Users ----------------
+    let userQ = "";
+    async function users() {
+      const r = await api<{ items: Me[]; nextCursor: string | null }>(`/admin/users?limit=200${userQ ? `&q=${encodeURIComponent(userQ)}` : ""}`);
+      panel.innerHTML = `<div class="row" style="margin-bottom:12px"><input id="uq" placeholder="搜索用户名 / 昵称 / 邮箱" value="${esc(userQ)}" style="max-width:320px"><span class="muted small">${r.items.length} 人</span></div>
+        <div class="card table-wrap" style="padding:0 8px"><table><thead><tr><th>成员</th><th>邮箱</th><th>角色</th><th>状态</th><th>加入</th><th>最近活跃</th><th></th></tr></thead><tbody>
+        ${r.items
+          .map(
+            (u) => `<tr data-id="${esc(u.id)}">
+              <td><div class="row" style="gap:8px;flex-wrap:nowrap">${avatar(u)}<div><a href="/u/?id=${esc(u.id)}">${esc(u.displayName)}</a><div class="muted small">@${esc(u.username)}</div></div></div></td>
+              <td class="small">${esc(u.email || "—")}</td>
+              <td><select data-field="role" ${u.id === me.id ? "disabled" : ""}><option value="member" ${u.role === "member" ? "selected" : ""}>成员</option><option value="admin" ${u.role === "admin" ? "selected" : ""}>管理员</option></select></td>
+              <td>${u.status === "active" ? `<span class="tag green">正常</span>` : `<span class="tag red">已禁用</span>`}</td>
+              <td class="small">${fmtDate(u.createdAt)}</td>
+              <td class="small">${u.lastSeenAt ? fmtTime(u.lastSeenAt) : "—"}</td>
+              <td><div class="row" style="gap:4px;flex-wrap:nowrap">${
+                u.id === me.id
+                  ? `<span class="muted small">（你）</span>`
+                  : `<button class="btn sm secondary" data-act="toggle">${u.status === "active" ? "禁用" : "启用"}</button>
+                     <button class="btn sm secondary" data-act="reset">重置密码</button>
+                     <button class="btn sm danger" data-act="delete">删除</button>`
+              }</div></td></tr>`,
+          )
+          .join("")}</tbody></table></div>`;
+      const uq = document.getElementById("uq") as HTMLInputElement;
+      let t: number | undefined;
+      uq.oninput = () => {
+        clearTimeout(t);
+        t = window.setTimeout(() => {
+          userQ = uq.value.trim();
+          users().then(() => (document.getElementById("uq") as HTMLInputElement).focus());
+        }, 300);
+      };
+      panel.querySelectorAll<HTMLSelectElement>("select[data-field=role]").forEach((s) =>
+        s.addEventListener("change", () => {
+          const id = s.closest<HTMLElement>("[data-id]")!.dataset.id!;
+          act(() => api(`/admin/users/${id}`, { method: "PATCH", json: { role: s.value } }), "角色已更新");
+        }),
+      );
+      panel.querySelectorAll<HTMLButtonElement>("button[data-act]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const id = b.closest<HTMLElement>("[data-id]")!.dataset.id!;
+          const u = r.items.find((x) => x.id === id)!;
+          if (b.dataset.act === "toggle")
+            act(() => api(`/admin/users/${id}`, { method: "PATCH", json: { status: u.status === "active" ? "disabled" : "active" } }), "已更新", users);
+          else if (b.dataset.act === "reset") {
+            if (!confirm(`重置 @${u.username} 的密码？TA 的所有设备会被登出。`)) return;
+            try {
+              const res = await api<{ temporaryPassword: string }>(`/admin/users/${id}/reset-password`, { method: "POST" });
+              prompt(`临时密码（请转交给 @${u.username}，登录后修改）：`, res.temporaryPassword);
+            } catch (e) {
+              toast(errMsg(e), true);
+            }
+          } else if (b.dataset.act === "delete") {
+            if (!confirm(`永久删除 @${u.username} 及其所有数据？此操作不可撤销。`)) return;
+            act(() => api(`/admin/users/${id}`, { method: "DELETE" }), "已删除", users);
+          }
+        }),
+      );
+    }
+
+    // ---------------- Badges ----------------
+    async function badges() {
+      const r = await api<{ items: { badge: Badge & { hidden: boolean; isCurrent: boolean }; owner: PublicUser; collectedCount: number }[] }>("/admin/badges?scope=all&limit=200");
+      panel.innerHTML = r.items.length
+        ? `<div class="grid">${r.items
+            .map(
+              (i) => `<div class="card badge-tile" data-id="${esc(i.badge.id)}" style="${i.badge.hidden ? "opacity:.5" : ""}">
+                <div class="art"><img src="${esc(i.badge.imageUrl)}" loading="lazy" alt=""></div>
+                <div class="name">${esc(i.badge.name)}</div>
+                <div class="small"><a href="/u/?id=${esc(i.owner.id)}">@${esc(i.owner.username)}</a> ${i.badge.isCurrent ? `<span class="tag">当前</span>` : `<span class="tag gray">旧版</span>`}${i.badge.hidden ? ` <span class="tag red">已隐藏</span>` : ""}</div>
+                <div class="muted small">被收集 ${i.collectedCount} 次</div>
+                <div class="row" style="justify-content:center;gap:6px;margin-top:8px">
+                  <button class="btn sm secondary" data-act="hide" data-hidden="${i.badge.hidden ? 1 : 0}">${i.badge.hidden ? "恢复" : "隐藏"}</button>
+                  <button class="btn sm danger" data-act="delete">删除</button>
+                </div></div>`,
+            )
+            .join("")}</div>`
+        : `<div class="empty">还没有徽章</div>`;
+      panel.querySelectorAll<HTMLButtonElement>("button[data-act]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const id = b.closest<HTMLElement>("[data-id]")!.dataset.id!;
+          if (b.dataset.act === "hide") act(() => api(`/admin/badges/${id}`, { method: "PATCH", json: { hidden: b.dataset.hidden !== "1" } }), "已更新", badges);
+          else if (confirm("删除这枚徽章？所有人的收藏中也会移除。")) act(() => api(`/admin/badges/${id}`, { method: "DELETE" }), "已删除", badges);
+        }),
+      );
+    }
+
+    // ---------------- Messages ----------------
+    let msgQ = "";
+    async function messages() {
+      const r = await api<{ items: Message[] }>(`/admin/messages?limit=200${msgQ ? `&q=${encodeURIComponent(msgQ)}` : ""}`);
+      panel.innerHTML = `<div class="row" style="margin-bottom:12px"><input id="mq" placeholder="搜索消息内容" value="${esc(msgQ)}" style="max-width:320px"></div>
+        <div class="card table-wrap" style="padding:0 8px"><table><thead><tr><th>时间</th><th>成员</th><th>内容</th><th></th></tr></thead><tbody>
+        ${r.items
+          .map(
+            (m) => `<tr data-id="${m.id}" style="${m.deleted ? "opacity:.45" : ""}"><td class="small" style="white-space:nowrap">${fmtTime(m.createdAt)}</td>
+            <td class="small"><a href="/u/?id=${esc(m.user.id)}">${esc(m.user.displayName)}</a></td>
+            <td style="white-space:pre-wrap;word-break:break-word">${esc(m.content)}</td>
+            <td>${m.deleted ? `<span class="tag gray">已删除</span>` : `<button class="btn sm danger" data-act="delete">删除</button>`}</td></tr>`,
+          )
+          .join("")}</tbody></table></div>`;
+      const mq = document.getElementById("mq") as HTMLInputElement;
+      mq.onkeydown = (e) => {
+        if (e.key === "Enter") {
+          msgQ = mq.value.trim();
+          messages();
+        }
+      };
+      panel.querySelectorAll<HTMLButtonElement>("button[data-act=delete]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const id = b.closest<HTMLElement>("[data-id]")!.dataset.id!;
+          act(() => api(`/admin/messages/${id}`, { method: "DELETE" }), "已删除", messages);
+        }),
+      );
+    }
+
+    // ---------------- Medals ----------------
+    async function medals() {
+      const [r, us] = await Promise.all([
+        api<{ items: { medal: Medal; holders: number }[] }>("/medals"),
+        api<{ items: Me[] }>("/admin/users?limit=200"),
+      ]);
+      const userOptions = us.items.filter((u) => u.status === "active").map((u) => `<option value="${esc(u.id)}">${esc(u.displayName)} (@${esc(u.username)})</option>`).join("");
+      panel.innerHTML = `<div class="grid-2">
+        <form class="card" id="create">
+          <h2>创建勋章</h2>
+          <div class="field"><label>图片（≤ 512 KB）</label><input type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif" required></div>
+          <div class="field"><label>名称</label><input name="name" maxlength="40" required placeholder="例如：WWDC Swift Student Challenge"></div>
+          <div class="field"><label>描述</label><textarea name="description" maxlength="200" rows="2"></textarea></div>
+          <button class="btn" style="margin-top:12px">创建</button>
+        </form>
+        <form class="card" id="award">
+          <h2>颁发勋章</h2>
+          <div class="field"><label>勋章</label><select name="medal" required>${r.items.map((i) => `<option value="${esc(i.medal.id)}">${esc(i.medal.name)}</option>`).join("")}</select></div>
+          <div class="field"><label>成员（可多选，按住 Ctrl/⌘）</label><select name="users" multiple size="6" required>${userOptions}</select></div>
+          <div class="field"><label>备注（可选）</label><input name="note" maxlength="200" placeholder="颁发理由"></div>
+          <button class="btn" style="margin-top:12px" ${r.items.length ? "" : "disabled"}>颁发</button>
+        </form></div>
+        <h2 style="margin-top:24px">全部勋章</h2>
+        ${r.items.length ? `<div class="grid">${r.items
+          .map(
+            (i) => `<div class="card badge-tile" data-id="${esc(i.medal.id)}"><div class="art medal-art"><img src="${esc(i.medal.imageUrl)}" alt=""></div>
+              <div class="name">${esc(i.medal.name)}</div><div class="muted small">${esc(i.medal.description)}</div><div class="muted small">${i.holders} 人获得</div>
+              <div class="row" style="justify-content:center;gap:6px;margin-top:8px"><button class="btn sm secondary" data-act="holders">获得者</button><button class="btn sm danger" data-act="delete">删除</button></div></div>`,
+          )
+          .join("")}</div>` : `<div class="empty">还没有勋章</div>`}
+        <div id="holders"></div>`;
+
+      const create = document.getElementById("create") as HTMLFormElement;
+      create.onsubmit = (e) => {
+        e.preventDefault();
+        act(() => api("/admin/medals", { form: new FormData(create) }), "勋章已创建", medals);
+      };
+      const award = document.getElementById("award") as HTMLFormElement;
+      award.onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(award);
+        const userIds = [...(award.elements.namedItem("users") as HTMLSelectElement).selectedOptions].map((o) => o.value);
+        try {
+          const res = await api<{ awarded: number }>(`/admin/medals/${fd.get("medal")}/award`, { json: { userIds, note: fd.get("note") } });
+          toast(`已颁发给 ${res.awarded} 人`);
+          medals();
+        } catch (err) {
+          toast(errMsg(err), true);
+        }
+      };
+      panel.querySelectorAll<HTMLButtonElement>(".badge-tile button[data-act]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const id = b.closest<HTMLElement>("[data-id]")!.dataset.id!;
+          if (b.dataset.act === "delete") {
+            if (confirm("删除勋章？所有成员获得的该勋章也会被移除。")) act(() => api(`/admin/medals/${id}`, { method: "DELETE" }), "已删除", medals);
+            return;
+          }
+          const d = await api<{ medal: Medal; holders: PublicUser[] }>(`/medals/${id}`);
+          const box = document.getElementById("holders")!;
+          box.innerHTML = `<div class="card" style="margin-top:16px"><h2>「${esc(d.medal.name)}」获得者</h2>${
+            d.holders.length
+              ? d.holders.map((u) => `<div class="row" style="padding:6px 0">${avatar(u)}<span style="flex:1">${esc(u.displayName)} <span class="muted small">@${esc(u.username)}</span></span><button class="btn sm ghost" data-revoke="${esc(u.id)}">收回</button></div>`).join("")
+              : `<div class="muted">暂无</div>`
+          }</div>`;
+          box.querySelectorAll<HTMLButtonElement>("[data-revoke]").forEach((rb) =>
+            rb.addEventListener("click", () => act(() => api(`/admin/medals/${id}/award/${rb.dataset.revoke}`, { method: "DELETE" }), "已收回", medals)),
+          );
+          box.scrollIntoView({ behavior: "smooth" });
+        }),
+      );
+    }
+
+    const tabs: Record<string, () => Promise<void>> = { overview, users, badges, messages, medals };
+    document.querySelectorAll<HTMLButtonElement>("#tabs button").forEach((b) =>
+      b.addEventListener("click", () => {
+        document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
+        panel.innerHTML = `<div class="empty">加载中…</div>`;
+        history.replaceState(null, "", `#${b.dataset.tab}`);
+        tabs[b.dataset.tab!]().catch((e) => (panel.innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`));
+      }),
+    );
+
+    getMe().then((u) => {
+      if (!u) return void (location.href = "/login/?next=/admin/");
+      if (u.role !== "admin") {
+        panel.innerHTML = `<div class="empty">只有管理员可以访问后台</div>`;
+        return;
+      }
+      me = u;
+      window.addEventListener("hashchange", () => document.querySelector<HTMLButtonElement>(`#tabs button[data-tab="${location.hash.slice(1)}"]`)?.click());
+      const initial = document.querySelector<HTMLButtonElement>(`#tabs button[data-tab="${location.hash.slice(1)}"]`);
+      (initial || document.querySelector<HTMLButtonElement>("#tabs button"))!.click();
+    });
+  </script>
+</Base>
+<style is:global>
+  .stat { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+  select[multiple] { padding: 4px; }
+</style>

@@ -1,0 +1,92 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="扫一扫" active="me">
+  <div class="narrow stack">
+    <h1>扫一扫</h1>
+    <div class="card" style="text-align:center">
+      <div class="viewport" id="viewport" hidden><video id="video" playsinline muted></video><div class="frame"></div></div>
+      <p class="muted small" id="hint">扫描好友的二维码，即可互加好友并交换徽章。</p>
+      <button class="btn" id="start">📷 打开摄像头</button>
+    </div>
+    <form class="card" id="manual">
+      <label for="code">或输入好友码 / 粘贴链接</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="code" name="code" placeholder="例如 ABCDE 23456" required /><button class="btn" type="submit">添加</button></div>
+    </form>
+  </div>
+  <script>
+    import { requireLogin, toast } from "../lib/api";
+
+    function go(raw: string) {
+      const m = raw.match(/[?&]c=([A-Za-z0-9]+)/);
+      const code = (m ? m[1] : raw).replace(/\s+/g, "").toUpperCase();
+      if (!/^[A-Z0-9]{6,20}$/.test(code)) {
+        toast("无法识别的二维码", true);
+        return false;
+      }
+      location.href = `/add/?c=${code}`;
+      return true;
+    }
+
+    (document.getElementById("manual") as HTMLFormElement).onsubmit = (e) => {
+      e.preventDefault();
+      go((document.getElementById("code") as HTMLInputElement).value);
+    };
+
+    // Native BarcodeDetector (Chrome/Android) or jsQR loaded on demand (Safari/Firefox).
+    async function getDecoder(): Promise<(v: HTMLVideoElement, c: HTMLCanvasElement) => Promise<string | null>> {
+      const BD = (window as any).BarcodeDetector;
+      if (BD && (await BD.getSupportedFormats?.())?.includes("qr_code")) {
+        const det = new BD({ formats: ["qr_code"] });
+        return async (v) => (await det.detect(v))[0]?.rawValue ?? null;
+      }
+      // @ts-ignore runtime CDN import
+      const mod = await import(/* @vite-ignore */ "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/+esm");
+      const jsQR = mod.default;
+      return async (v, c) => {
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        const ctx = c.getContext("2d", { willReadFrequently: true })!;
+        ctx.drawImage(v, 0, 0);
+        return jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data ?? null;
+      };
+    }
+
+    document.getElementById("start")!.onclick = async (e) => {
+      const btn = e.target as HTMLButtonElement;
+      btn.disabled = true;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        const video = document.getElementById("video") as HTMLVideoElement;
+        video.srcObject = stream;
+        await video.play();
+        document.getElementById("viewport")!.hidden = false;
+        btn.hidden = true;
+        document.getElementById("hint")!.textContent = "将二维码对准取景框";
+        const decode = await getDecoder();
+        const canvas = document.createElement("canvas");
+        const tick = async () => {
+          if (video.readyState >= 2) {
+            const text = await decode(video, canvas).catch(() => null);
+            if (text && go(text)) {
+              stream.getTracks().forEach((t) => t.stop());
+              return;
+            }
+          }
+          setTimeout(tick, 250);
+        };
+        tick();
+      } catch {
+        toast("无法打开摄像头，请检查权限，或直接用手机相机扫描二维码", true);
+        btn.disabled = false;
+      }
+    };
+
+    requireLogin();
+  </script>
+</Base>
+<style>
+  .viewport { position: relative; border-radius: 16px; overflow: hidden; background: #000; aspect-ratio: 1; margin-bottom: 12px; }
+  .viewport video { width: 100%; height: 100%; object-fit: cover; }
+  .frame { position: absolute; inset: 18%; border: 3px solid #fff; border-radius: 18px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); }
+</style>

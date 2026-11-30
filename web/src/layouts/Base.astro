@@ -1,0 +1,58 @@
+---
+import "../styles/global.css";
+interface Props {
+  title: string;
+  active?: string;
+}
+const { title, active = "" } = Astro.props;
+const links = [
+  ["chat", "/chat/", "聊天"],
+  ["wall", "/wall/", "勋章墙"],
+  ["badge", "/badge/", "我的徽章"],
+  ["friends", "/friends/", "好友"],
+  ["me", "/me/", "我的二维码"],
+  ["members", "/members/", "成员"],
+];
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f05138" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{title} · Swift Coding Club</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="inner">
+        <a class="logo" href="/"><span class="mark">S</span><span class="text">Swift Coding Club</span></a>
+        <nav class="nav">
+          {links.map(([key, href, label]) => <a href={href} class={active === key ? "active" : ""}>{label}</a>)}
+          <a href="/admin/" id="nav-admin" hidden class={active === "admin" ? "active" : ""}>管理后台</a>
+        </nav>
+        <div class="userbox" id="userbox"></div>
+      </div>
+    </header>
+    <main class="container">
+      <slot />
+    </main>
+    <script>
+      import { getMe, esc, avatar, api } from "../lib/api";
+      const box = document.getElementById("userbox")!;
+      getMe().then((me) => {
+        if (!me) {
+          box.innerHTML = `<a class="btn sm secondary" href="/login/">登录</a><a class="btn sm" href="/register/">注册</a>`;
+          return;
+        }
+        if (me.role === "admin") document.getElementById("nav-admin")!.hidden = false;
+        box.innerHTML = `<a href="/u/?id=${esc(me.id)}" class="row" style="gap:6px;color:inherit">${avatar(me)}<span>${esc(me.displayName)}</span></a>
+          <button class="btn sm ghost" id="logout">退出</button>`;
+        document.getElementById("logout")!.onclick = async () => {
+          await api("/auth/logout", { method: "POST" }).catch(() => {});
+          location.href = "/login/";
+        };
+      });
+    </script>
+  </body>
+</html>

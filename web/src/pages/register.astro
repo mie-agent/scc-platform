@@ -1,0 +1,37 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="注册">
+  <div class="narrow">
+    <h1>加入 Swift Coding Club</h1>
+    <form class="card" id="form">
+      <div class="field"><label for="username">用户名</label><input id="username" name="username" autocomplete="username" required pattern="[A-Za-z0-9_]{3,24}" title="3-24 位字母、数字或下划线" /></div>
+      <div class="field"><label for="displayName">昵称</label><input id="displayName" name="displayName" maxlength="40" placeholder="在社团里显示的名字" /></div>
+      <div class="field"><label for="email">邮箱（可选）</label><input id="email" name="email" type="email" autocomplete="email" /></div>
+      <div class="field"><label for="password">密码</label><input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required placeholder="至少 8 位" /></div>
+      <div class="error-text" id="err"></div>
+      <button class="btn block" type="submit">注册</button>
+      <p class="muted small" style="text-align:center;margin:14px 0 0">已有账号？<a href="/login/">登录</a></p>
+    </form>
+  </div>
+  <script>
+    import { api, errMsg } from "../lib/api";
+    const form = document.getElementById("form") as HTMLFormElement;
+    const next = new URLSearchParams(location.search).get("next");
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const btn = form.querySelector("button")!;
+      btn.disabled = true;
+      try {
+        await api("/auth/register", {
+          json: { username: fd.get("username"), displayName: fd.get("displayName"), email: fd.get("email"), password: fd.get("password"), client: "web" },
+        });
+        location.href = next && next.startsWith("/") && !next.startsWith("//") ? next : "/badge/?welcome=1";
+      } catch (err) {
+        document.getElementById("err")!.textContent = errMsg(err);
+        btn.disabled = false;
+      }
+    };
+  </script>
+</Base>

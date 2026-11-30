@@ -1,0 +1,98 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="我的二维码" active="me">
+  <div class="grid-2">
+    <div class="card qr-card">
+      <h2>我的好友二维码</h2>
+      <p class="muted small">让朋友用手机相机或本站「扫一扫」扫描，即可互加好友并交换徽章。</p>
+      <div class="qr" id="qr"></div>
+      <div class="code" id="code">··········</div>
+      <div class="row" style="justify-content:center">
+        <a class="btn" href="/scan/">📷 扫一扫</a>
+        <button class="btn secondary" id="copy">复制链接</button>
+        <button class="btn ghost" id="rotate">重置二维码</button>
+      </div>
+    </div>
+    <div class="stack">
+      <form class="card" id="profile">
+        <h2>个人资料</h2>
+        <div class="field"><label>用户名</label><input id="username" disabled /></div>
+        <div class="field"><label for="displayName">昵称</label><input id="displayName" name="displayName" maxlength="40" required /></div>
+        <div class="field"><label for="bio">简介</label><textarea id="bio" name="bio" maxlength="280" rows="3"></textarea></div>
+        <button class="btn" type="submit" style="margin-top:14px">保存资料</button>
+      </form>
+      <form class="card" id="pwd">
+        <h2>修改密码</h2>
+        <div class="field"><label for="oldPassword">当前密码</label><input id="oldPassword" name="oldPassword" type="password" autocomplete="current-password" required /></div>
+        <div class="field"><label for="newPassword">新密码</label><input id="newPassword" name="newPassword" type="password" minlength="8" autocomplete="new-password" required /></div>
+        <button class="btn secondary" type="submit" style="margin-top:14px">修改密码</button>
+        <p class="muted small">修改后其他设备将被登出。</p>
+      </form>
+    </div>
+  </div>
+  <script>
+    import qrcode from "qrcode-generator";
+    import { api, requireLogin, toast, errMsg, getMe } from "../lib/api";
+
+    type QR = { code: string; url: string; deepLink: string };
+    let qr: QR;
+
+    function draw(data: QR) {
+      qr = data;
+      const q = qrcode(0, "M");
+      q.addData(data.url);
+      q.make();
+      document.getElementById("qr")!.innerHTML = q.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+      document.getElementById("code")!.textContent = data.code.replace(/(.{5})(.{5})/, "$1 $2");
+    }
+
+    document.getElementById("copy")!.onclick = async () => {
+      await navigator.clipboard.writeText(qr.url).catch(() => {});
+      toast("链接已复制");
+    };
+    document.getElementById("rotate")!.onclick = async () => {
+      if (!confirm("重置后旧二维码将失效，确定吗？")) return;
+      draw(await api<QR>("/me/friend-code/rotate", { method: "POST" }));
+      toast("二维码已重置");
+    };
+
+    const profile = document.getElementById("profile") as HTMLFormElement;
+    profile.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(profile);
+      try {
+        await api("/me", { method: "PATCH", json: { displayName: fd.get("displayName"), bio: fd.get("bio") } });
+        getMe(true);
+        toast("资料已保存");
+      } catch (err) {
+        toast(errMsg(err), true);
+      }
+    };
+    const pwd = document.getElementById("pwd") as HTMLFormElement;
+    pwd.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(pwd);
+      try {
+        await api("/me/password", { json: { oldPassword: fd.get("oldPassword"), newPassword: fd.get("newPassword") } });
+        pwd.reset();
+        toast("密码已修改");
+      } catch (err) {
+        toast(errMsg(err), true);
+      }
+    };
+
+    requireLogin().then(async (me) => {
+      (document.getElementById("username") as HTMLInputElement).value = "@" + me.username;
+      (document.getElementById("displayName") as HTMLInputElement).value = me.displayName;
+      (document.getElementById("bio") as HTMLTextAreaElement).value = me.bio;
+      draw(await api<QR>("/me/qr"));
+    });
+  </script>
+</Base>
+<style>
+  .qr-card { text-align: center; }
+  .qr { width: 260px; height: 260px; margin: 16px auto 8px; background: #fff; border-radius: 16px; padding: 8px; }
+  .qr :global(svg) { width: 100%; height: 100%; }
+  .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 22px; letter-spacing: 0.15em; margin-bottom: 16px; }
+</style>

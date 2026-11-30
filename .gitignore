@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.wrangler/
+.astro/
+web/.astro/
+.dev.vars
+.env
+*.log

@@ -1,0 +1,60 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="成员主页" active="members">
+  <div id="root"><div class="empty">加载中…</div></div>
+  <script>
+    import { api, requireLogin, esc, avatar, roleTag, badgeTile, fmtDate, errMsg, type PublicUser, type Badge, type Medal } from "../lib/api";
+
+    const root = document.getElementById("root")!;
+    const id = new URLSearchParams(location.search).get("id") || "";
+
+    type Profile = {
+      user: PublicUser;
+      isMe: boolean;
+      isFriend: boolean;
+      stats: { friends: number; collectedBadges: number; medals: number };
+      medals: { medal: Medal; note: string; awardedAt: number }[];
+    };
+
+    async function main() {
+      const me = await requireLogin();
+      try {
+        const [p, col] = await Promise.all([
+          api<Profile>(`/users/${encodeURIComponent(id || me.id)}`),
+          api<{ items: { badge: Badge; owner: PublicUser; obtainedAt: number }[] }>(`/users/${encodeURIComponent(id || me.id)}/collection`),
+        ]);
+        const u = p.user;
+        document.title = `${u.displayName} · Swift Coding Club`;
+        root.innerHTML = `
+          <div class="card row profile-head">
+            ${avatar(u, "lg")}
+            <div style="flex:1;min-width:200px">
+              <h1 style="margin:0">${esc(u.displayName)}${roleTag(u)}</h1>
+              <div class="muted">@${esc(u.username)} · ${fmtDate(u.createdAt)} 加入</div>
+              ${u.bio ? `<p style="margin:8px 0 0">${esc(u.bio)}</p>` : ""}
+            </div>
+            <div class="row stats">
+              <div><strong>${p.stats.friends}</strong><span class="muted small">好友</span></div>
+              <div><strong>${p.stats.collectedBadges}</strong><span class="muted small">收集</span></div>
+              <div><strong>${p.stats.medals}</strong><span class="muted small">勋章</span></div>
+            </div>
+            ${p.isMe ? `<a class="btn secondary" href="/me/">编辑资料</a>` : p.isFriend ? `<span class="tag green">好友</span>` : `<span class="muted small">扫 TA 的二维码加好友</span>`}
+          </div>
+          <h2 style="margin-top:24px">官方勋章</h2>
+          ${p.medals.length ? `<div class="grid">${p.medals.map((m) => badgeTile(m.medal, `<div class="muted small">${fmtDate(m.awardedAt)}${m.note ? ` · ${esc(m.note)}` : ""}</div>`, "medal-art")).join("")}</div>` : `<div class="empty">暂无</div>`}
+          <h2 style="margin-top:24px">收集的徽章</h2>
+          ${col.items.length ? `<div class="grid">${col.items.map((i) => badgeTile(i.badge, `<div class="small">来自 <a href="/u/?id=${esc(i.owner.id)}">${esc(i.owner.displayName)}</a></div>`)).join("")}</div>` : `<div class="empty">暂无</div>`}`;
+      } catch (e) {
+        root.innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`;
+      }
+    }
+    main();
+  </script>
+</Base>
+<style>
+  :global(.profile-head) { gap: 18px; }
+  :global(.stats) { gap: 20px; }
+  :global(.stats div) { display: flex; flex-direction: column; align-items: center; }
+  :global(.stats strong) { font-size: 20px; }
+</style>

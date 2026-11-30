@@ -1,0 +1,88 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="我的徽章" active="badge">
+  <h1>我的徽章</h1>
+  <p class="muted" id="welcome" hidden>🎉 欢迎加入！先上传一枚代表你自己的徽章吧，之后就能和好友扫码交换了。</p>
+  <div class="grid-2">
+    <div class="card stack">
+      <h2>当前徽章</h2>
+      <div id="current"><div class="empty">加载中…</div></div>
+    </div>
+    <form class="card" id="form">
+      <h2 id="form-title">上传徽章</h2>
+      <div class="field">
+        <label for="image">图片（PNG / JPEG / WebP / GIF，≤ 512 KB，建议正方形）</label>
+        <input id="image" name="image" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required />
+      </div>
+      <div class="field preview" id="preview" hidden><div class="art"><img id="preview-img" alt="" /></div></div>
+      <div class="field"><label for="name">徽章名称</label><input id="name" name="name" maxlength="40" required placeholder="例如：Optional 守护者" /></div>
+      <div class="field"><label for="description">描述（可选）</label><textarea id="description" name="description" maxlength="200" rows="3"></textarea></div>
+      <div class="error-text" id="err"></div>
+      <button class="btn block" type="submit">保存徽章</button>
+      <p class="muted small">更换图片会生成新版本；好友已收集的旧版本会被保留。</p>
+    </form>
+  </div>
+  <script>
+    import { api, requireLogin, esc, badgeTile, toast, errMsg, fmtDate, type Badge } from "../lib/api";
+
+    if (new URLSearchParams(location.search).get("welcome")) document.getElementById("welcome")!.hidden = false;
+    const current = document.getElementById("current")!;
+    const form = document.getElementById("form") as HTMLFormElement;
+    const fileInput = document.getElementById("image") as HTMLInputElement;
+    let badge: Badge | null = null;
+
+    async function load() {
+      const r = await api<{ badge: Badge | null }>("/me/badge");
+      badge = r.badge;
+      if (!badge) {
+        current.innerHTML = `<div class="empty">你还没有徽章</div>`;
+        return;
+      }
+      current.innerHTML = badgeTile(badge, `<div class="muted small">创建于 ${fmtDate(badge.createdAt)}</div>`);
+      (form.elements.namedItem("name") as HTMLInputElement).value = badge.name;
+      (form.elements.namedItem("description") as HTMLTextAreaElement).value = badge.description;
+      fileInput.required = false;
+      document.getElementById("form-title")!.textContent = "修改徽章";
+    }
+
+    fileInput.onchange = () => {
+      const f = fileInput.files?.[0];
+      const prev = document.getElementById("preview")!;
+      if (!f) return void (prev.hidden = true);
+      (document.getElementById("preview-img") as HTMLImageElement).src = URL.createObjectURL(f);
+      prev.hidden = false;
+      if (f.size > 512 * 1024) document.getElementById("err")!.textContent = "图片超过 512 KB，请压缩后再上传";
+      else document.getElementById("err")!.textContent = "";
+    };
+
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector("button")!;
+      btn.disabled = true;
+      const fd = new FormData(form);
+      try {
+        if (fileInput.files?.length) {
+          await api("/me/badge", { method: "PUT", form: fd });
+        } else if (badge) {
+          await api("/me/badge", { method: "PATCH", json: { name: fd.get("name"), description: fd.get("description") } });
+        }
+        toast("徽章已保存");
+        fileInput.value = "";
+        document.getElementById("preview")!.hidden = true;
+        await load();
+      } catch (err) {
+        document.getElementById("err")!.textContent = errMsg(err);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    requireLogin().then(load);
+  </script>
+</Base>
+<style>
+  .preview .art { width: 120px; height: 120px; border-radius: 50%; overflow: hidden; margin: 0 auto; border: 3px solid var(--brand-soft); }
+  .preview img { width: 100%; height: 100%; object-fit: cover; }
+  #current :global(.card) { box-shadow: none; border: none; }
+</style>

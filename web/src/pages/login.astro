@@ -1,0 +1,34 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="登录">
+  <div class="narrow">
+    <h1>登录</h1>
+    <form class="card" id="form">
+      <div class="field"><label for="login">用户名或邮箱</label><input id="login" name="login" autocomplete="username" required /></div>
+      <div class="field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required /></div>
+      <div class="error-text" id="err"></div>
+      <button class="btn block" type="submit">登录</button>
+      <p class="muted small" style="text-align:center;margin:14px 0 0">还没有账号？<a href="/register/">立即注册</a></p>
+    </form>
+  </div>
+  <script>
+    import { api, errMsg } from "../lib/api";
+    const form = document.getElementById("form") as HTMLFormElement;
+    const next = new URLSearchParams(location.search).get("next");
+    const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/chat/";
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const btn = form.querySelector("button")!;
+      btn.disabled = true;
+      try {
+        await api("/auth/login", { json: { login: fd.get("login"), password: fd.get("password"), client: "web" } });
+        location.href = target;
+      } catch (err) {
+        document.getElementById("err")!.textContent = errMsg(err);
+        btn.disabled = false;
+      }
+    };
+  </script>
+</Base>

@@ -1,0 +1,56 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="好友" active="friends">
+  <div class="row" style="margin-bottom:16px">
+    <h1 style="margin:0">我的好友</h1>
+    <span class="spacer"></span>
+    <a class="btn" href="/scan/">📷 扫码加好友</a>
+    <a class="btn secondary" href="/me/">我的二维码</a>
+  </div>
+  <div id="list"><div class="empty">加载中…</div></div>
+  <script>
+    import { api, requireLogin, esc, avatar, roleTag, toast, errMsg, type PublicUser } from "../lib/api";
+
+    const list = document.getElementById("list")!;
+    async function load() {
+      const r = await api<{ items: PublicUser[] }>("/friends");
+      if (!r.items.length) {
+        list.innerHTML = `<div class="card empty">还没有好友。出示你的二维码或扫一扫朋友的二维码，就能互加好友并交换徽章！</div>`;
+        return;
+      }
+      list.innerHTML = `<div class="grid-2">${r.items
+        .map(
+          (u) => `<div class="card row" data-id="${esc(u.id)}">
+            <a href="/u/?id=${esc(u.id)}">${avatar(u, "lg")}</a>
+            <div style="flex:1;min-width:0"><a href="/u/?id=${esc(u.id)}" style="color:inherit"><strong>${esc(u.displayName)}</strong></a>${roleTag(u)}
+              <div class="muted small">@${esc(u.username)}</div></div>
+            <div class="row" style="gap:6px">
+              <button class="btn sm" data-act="exchange">交换徽章</button>
+              <button class="btn sm ghost" data-act="remove">删除</button>
+            </div></div>`,
+        )
+        .join("")}</div>`;
+    }
+
+    list.addEventListener("click", async (e) => {
+      const btn = (e.target as HTMLElement).closest("button[data-act]") as HTMLButtonElement | null;
+      if (!btn) return;
+      const id = btn.closest<HTMLElement>("[data-id]")!.dataset.id!;
+      try {
+        if (btn.dataset.act === "exchange") {
+          const r = await api<{ exchange: { received: any; given: any } }>(`/friends/${id}/exchange`, { method: "POST" });
+          const msg = [r.exchange.received && `收到徽章「${r.exchange.received.name}」`, r.exchange.given && `送出徽章「${r.exchange.given.name}」`].filter(Boolean).join("，");
+          toast(msg || "没有新的徽章可以交换");
+        } else if (confirm("确定删除这位好友？已交换的徽章会保留。")) {
+          await api(`/friends/${id}`, { method: "DELETE" });
+          load();
+        }
+      } catch (err) {
+        toast(errMsg(err), true);
+      }
+    });
+
+    requireLogin().then(load);
+  </script>
+</Base>

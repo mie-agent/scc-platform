@@ -1,0 +1,49 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="成员" active="members">
+  <div class="row" style="margin-bottom:16px">
+    <h1 style="margin:0">社团成员</h1>
+    <span class="spacer"></span>
+    <input id="q" placeholder="搜索用户名或昵称" style="max-width:260px" />
+  </div>
+  <div id="list" class="grid"></div>
+  <div style="text-align:center;margin-top:16px"><button class="btn secondary" id="more" hidden>加载更多</button></div>
+  <script>
+    import { api, requireLogin, esc, avatar, roleTag, type PublicUser } from "../lib/api";
+
+    const list = document.getElementById("list")!;
+    const moreBtn = document.getElementById("more") as HTMLButtonElement;
+    const q = document.getElementById("q") as HTMLInputElement;
+    let cursor: string | null = null;
+
+    async function load(append = false) {
+      const params = new URLSearchParams({ limit: "60" });
+      if (q.value.trim()) params.set("q", q.value.trim());
+      if (append && cursor) params.set("cursor", cursor);
+      const r = await api<{ items: PublicUser[]; nextCursor: string | null }>(`/users?${params}`);
+      cursor = r.nextCursor;
+      moreBtn.hidden = !cursor;
+      const html = r.items
+        .map(
+          (u) => `<a class="card member" href="/u/?id=${esc(u.id)}">${avatar(u, "lg")}
+            <div><strong>${esc(u.displayName)}</strong>${roleTag(u)}</div><div class="muted small">@${esc(u.username)}</div></a>`,
+        )
+        .join("");
+      if (append) list.insertAdjacentHTML("beforeend", html);
+      else list.innerHTML = html || `<div class="empty">没有找到成员</div>`;
+    }
+
+    let t: number | undefined;
+    q.oninput = () => {
+      clearTimeout(t);
+      t = window.setTimeout(() => load(), 250);
+    };
+    moreBtn.onclick = () => load(true);
+    requireLogin().then(() => load());
+  </script>
+</Base>
+<style>
+  :global(.member) { text-align: center; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  :global(.member:hover) { text-decoration: none; border-color: var(--brand); }
+</style>
