@@ -73,6 +73,10 @@ GitHub Actions（`.github/workflows/deploy.yml`）会在 push 到 `main` 时自�
 - Secrets：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`
 - Variables：`DEPLOY_ENABLED=true`
 
+### 当前线上部署说明
+
+当前线上版本是通过 Cloudflare API 直接上传的：静态文件被打包成一个 Worker 模块，由一个小的包装层来提供访问，没有使用 Workers Assets。功能和 `wrangler deploy` 部署的完全一样。以后只要配置了 API Token（本地或 GitHub Actions），用 `npm run deploy` 部署，就会自动切换回标准的 Assets 方式，不需要改任何代码。
+
 ### 配置
 
 | 变量 | 说明 |
